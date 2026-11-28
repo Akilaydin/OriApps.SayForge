@@ -150,7 +150,7 @@ if ($Stage -eq 'Prepare') {
     return
 }
 
-# Recheck the transferred files and remote state before obtaining a new tag.
+# Recheck the staged files and remote state before obtaining a new tag.
 $assets = @(Get-ChildItem -LiteralPath $assetsDirectory -File)
 $installer = @(Get-Installers @($assets | Where-Object { $_.Extension -in @('.exe', '.msi') } | ForEach-Object FullName))[0]
 $expectedNames = @($installer.Name, "$($installer.Name).sig", 'latest.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SHA256SUMS.txt')

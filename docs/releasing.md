@@ -55,19 +55,21 @@ starting with v0.2.4; the already published v0.2.3 assets remain unchanged.
   product/version/x64 name returned by Tauri. Additional installers, including MSI,
   are rejected. The bundle produces a matching `.exe.sig`; `latest.json` embeds
   that signature and an exact release asset URL for `windows-x86_64`. The publish
-  job validates all six expected assets and rechecks SHA-256 after transfer.
+  stage validates all six expected assets and rechecks SHA-256 on the same runner.
 - A dedicated [Rust signature verifier](../.github/tools/updater-verifier/src/main.rs)
   reads `plugins.updater.pubkey` from the checked-out Tauri config and uses
   Tauri's own Minisign verification algorithm to check actual installer bytes
   against `.exe.sig`. Both the build stage and the publish stage run it, **before
-  tag creation**. The verifier is passed between jobs as a private workflow
-  artifact, never uploaded to the public release; any missing verifier, malformed
+  tag creation**. The verifier stays on the build runner, never uploaded to
+  Actions or the public release; any missing verifier, malformed
   signature or valid signature from a different key blocks publication.
   Regression fixtures contain only synthetic data, public keys and signatures,
   never private keys. `release` guard tests run after Rust toolchain setup on
   new versions; pushes for existing tags skip the entire build and test path.
-- Build has `contents: read`; version preparation and publish have `contents: write`. Both use the
-  built-in `GITHUB_TOKEN`; no PAT or Windows certificate secret is required. **Two
+- The version-preparation job and combined build/publish job have `contents: write`
+  on trusted release-branch pushes. PR checks remain read-only. Checkout in the
+  build/publish job does not persist credentials; the publication step receives
+  the built-in `GITHUB_TOKEN`. No PAT or Windows certificate secret is required. **Two
   Actions secrets** provide the updater private signing key/password as described
   below. Repository
   **Settings → Actions → General** must allow these actions and job-level write
@@ -80,9 +82,9 @@ starting with v0.2.4; the already published v0.2.3 assets remain unchanged.
   blocks automatic preparation. `main` remains unchanged by the bot and keeps its
   PR contribution workflow. The release workflow runs after promotion and cannot
   serve as a required PR check. No manual publication environment approval is needed.
-- Verified release assets are retained as workflow artifacts for 14 days. Runner
-  logs contain build/test diagnostics only; do not add private audio, credentials
-  or local settings to the workflow or release assets.
+- Verified release assets stay on the runner until direct publication to GitHub Releases;
+  no workflow artifacts are uploaded. Runner logs contain build/test diagnostics
+  only; do not add private audio, credentials or local settings to the workflow or release assets.
 
 ## Failed publication
 

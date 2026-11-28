@@ -16,9 +16,9 @@ restored only when no compatible complete cache exists; it never occupies a
 complete cache key. Installer bundles, signatures and application executables
 are excluded. Cancelled runs do not save partial snapshots.
 
-Both workflows upload Cargo `--timings` HTML reports and cache/compiler/SHA
-metadata as seven-day artifacts. Compare the same commit, compiler and profile;
-include cache download/upload time when comparing complete job durations.
+Both workflows record cache/compiler/SHA metadata in job logs or summaries and
+produce local Cargo `--timings` reports on the runner without uploading them.
+Compare the same commit, compiler and profile using job durations, including cache download/upload time.
 
 ## Manual comparisons
 
