@@ -284,10 +284,10 @@ User data remain under `%LOCALAPPDATA%\com.oriapps.sayforge`.
 The release workflow signs the **existing single NSIS `.exe`** using an
 encrypted Tauri updater signing key from GitHub Actions Secrets. It does not
 perform Windows Authenticode signing. The build produces `.exe.sig`, and the
-build and publish jobs both cryptographically verify the NSIS signature against
-`plugins.updater.pubkey`, using a small independent Rust CLI that shares Tauri's
-`minisign-verify` algorithm. The verifier travels between CI jobs as a private
-workflow artifact (not a release asset), and the publish job validates the
+build and publish stages in the same trusted release job both cryptographically
+verify the NSIS signature against `plugins.updater.pubkey`, using a small
+independent Rust CLI that shares Tauri's `minisign-verify` algorithm. The verifier
+and staged release files stay on the runner; the publish stage validates the
 signature **before creating the tag**. It also validates six expected assets,
 hashes and the `windows-x86_64`
 entry in `latest.json`, publishing the manifest last. Neither existing tags nor
@@ -325,7 +325,7 @@ Removal needs a separately agreed migration path for old archives.
 
 PR checks also run on trusted main pushes to warm shared Rust test/release dependencies.
 Complete and failed-run cache snapshots use separate keys; Cargo validates restored artifacts.
-Both PR and release builds publish Cargo timings for comparison. Manual profile experiments
+Both PR and release builds report cache/build metadata in job summaries; Cargo timing files stay on the runner. Manual profile experiments
 check EXE startup and synthetic audio on disposable Windows runners. See [Development CI](docs/development-ci.md).
 
 ## Open questions
