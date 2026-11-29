@@ -53,6 +53,8 @@ Paths below are relative to `client/`.
   Both recording and microphone test use the same constraints and digital gain,
   including the persisted noise-suppression preference. Device enumeration probes
   also explicitly disable WebRTC AGC.
+  Capture generations isolate delayed device/worklet initialization and stop operations;
+  teardown detaches resources before awaiting AudioContext closure.
 - `services/micGain.ts` normalizes persisted gain values and computes the dB-to-linear
   multiplier. `micGainEnabled` and `micGainDb` are stored in existing SQLite app settings
   (defaults true/+6 dB). The recorder snapshots both with other runtime settings and
@@ -117,6 +119,7 @@ Paths below are relative to `client/`.
 - History search and count filter only ASR/AI text inside saved JSON records,
   with Unicode case normalization and literal wildcard escaping. TXT export
   reads all matching records through the same history query.
+  Multi-statement history and collection mutations are transactional.
 - Retired provider records and flat runtime credentials remain available for recovery; subsequent imports keep additional snapshots rather than overwriting the first backup. These settings do not re-enable unsupported providers.
 
 ## Invariants
@@ -150,6 +153,9 @@ Paths below are relative to `client/`.
   reaching the bounded one-million-unit query remain unconfirmed. Ambiguous delivery
   shows the fallback card without an automatic second paste.
 - Capture only target metadata for insertion; do not read editor text or send selections to ASR or AI correction providers.
+  Foreground WinEvent notifications only reassert overlay topmost state; target
+  context is captured on demand. The recorder owns insertion-failure fallback cards;
+  native insertion does not automatically copy a failed transcript.
 - Keep buffered ASR UI capabilities, protocol selection and Rust provider dispatch consistent. Retired streaming settings remain stored but are inert.
 - Cloud ASR sends recorded audio and the selected Transcription Prompt. Optional correction sends
   only the already recognized transcript and its independent AI prompt, never recorded audio or editor context.
@@ -163,6 +169,8 @@ Paths below are relative to `client/`.
   before its existing 15-second late-result grace period. Cancellation/run gates
   continue to suppress stale results; canceled HTTP work may continue until its
   native deadline, as before. No recording archive or automatic retry was added.
+  The processing overlay renews the bounded native Escape lease while cancellation
+  is enabled, stopping renewal on state transitions or before insertion.
 - Preserve settings, SQLite schema migrations and the application data path.
 - Main and overlay WebView2 windows must use consistent environment-level browser flags.
 
@@ -173,6 +181,10 @@ No destructive migration or new SQLite schema is needed. Nonempty historical `us
 values are preserved in parsed profiles and backups only; they do not participate in requests.
 Historical `llmText`/`llmMs` fields remain compatible. New history puts the locally transformed
 final transcript in `llmText` and measures optional correction time in `llmMs` (zero when disabled).
+History's model label comes from the ASR configuration snapshot used for the recording.
+Chat ASR and AI correction share response parsing: non-text parts and thinking blocks
+are excluded, and explicitly incomplete/non-text completions are rejected. Correction
+failures retain safe categorical diagnostics and fall back to the original ASR text.
 
 The runtime sends this single prompt as `extra.instructions`. Standard chat puts it in
 the same `user` content array as the audio; its default transcription system message is
