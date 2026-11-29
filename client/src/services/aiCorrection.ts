@@ -1,5 +1,6 @@
 import { invoke } from './bridge'
 import { addRuntimeEvent } from './debugLog'
+import { diagnoseFailure } from '@/lib/errorMessages'
 import {
   DEFAULT_AI_CORRECTION_PROMPT,
   isAiCorrectionConfigured,
@@ -66,17 +67,21 @@ export async function correctTranscript(
     ])
     if (!isCurrent()) return null
     if (typeof result.text !== 'string' || !result.text.trim()) {
-      addRuntimeEvent('warn', 'ai_correction', 'Correction returned no text; using ASR text')
+      addRuntimeEvent('warn', 'ai_correction', 'Correction returned no text; using ASR text', {
+        elapsedMs: Date.now() - started,
+      })
       return { text: asrText, elapsedMs: Date.now() - started, status: 'failed' }
     }
     addRuntimeEvent('info', 'ai_correction', 'Correction applied', {
       elapsedMs: result.elapsed_ms,
     })
     return { text: result.text, elapsedMs: result.elapsed_ms, status: 'applied' }
-  } catch {
+  } catch (error) {
     if (!isCurrent()) return null
-    // Do not log raw provider errors: they may contain request URLs, keys or text.
-    addRuntimeEvent('warn', 'ai_correction', 'Correction request failed; using ASR text')
+    // Pass only categorical diagnostics; never a raw provider exception.
+    addRuntimeEvent('warn', 'ai_correction', 'Correction request failed; using ASR text', {
+      diagnostic: diagnoseFailure(error), elapsedMs: Date.now() - started,
+    })
     return { text: asrText, elapsedMs: Date.now() - started, status: 'failed' }
   } finally {
     if (timeoutHandle !== undefined) clearTimeout(timeoutHandle)
