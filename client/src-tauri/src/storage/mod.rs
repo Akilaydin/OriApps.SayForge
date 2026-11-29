@@ -133,6 +133,36 @@ mod compatibility_tests {
         drop(storage);
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn failed_history_and_collection_writes_rollback_all_changes() {
+        let dir = std::env::temp_dir().join(format!("sayforge-storage-tx-{}", uuid::Uuid::new_v4()));
+        let storage = Storage::new(dir.join("sayforge.db")).unwrap();
+        let old = json!({"id":"old","asrText":"Old"});
+        let new = json!({"id":"new","asrText":"New"});
+        storage.history_add(&old).unwrap();
+        storage.history_add(&new).unwrap();
+        let orders = || {
+            let db = storage.db.lock().unwrap();
+            let mut stmt = db.prepare("SELECT list_order FROM history_records ORDER BY list_order").unwrap();
+            stmt.query_map([], |row| row.get::<_, i64>(0)).unwrap()
+                .collect::<SqlResult<Vec<_>>>().unwrap()
+        };
+        assert_eq!(orders(), vec![0, 1]);
+        assert!(storage.history_add(&old).is_err());
+        assert_eq!(orders(), vec![0, 1]);
+        storage.db.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_reorder BEFORE UPDATE OF list_order ON history_records
+             BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;"
+        ).unwrap();
+        assert!(storage.history_delete("new").is_err());
+        assert_eq!(storage.get("history", None), json!([new, old]));
+        assert_eq!(orders(), vec![0, 1]);
+        assert!(storage.set("history", &json!([{"id":"duplicate"},{"id":"duplicate"}])).is_err());
+        assert_eq!(storage.get("history", None), json!([new, old]));
+        drop(storage);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 fn collection_table(key: &str) -> Option<&'static str> {
@@ -377,9 +407,10 @@ impl Storage {
     }
 
     pub fn history_add(&self, record: &Value) -> SqlResult<()> {
-        let db = self.db.lock().unwrap();
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
 
-        db.execute("UPDATE history_records SET list_order = list_order + 1", [])?;
+        tx.execute("UPDATE history_records SET list_order = list_order + 1", [])?;
 
         let obj = record.as_object().cloned().unwrap_or_default();
         let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
@@ -393,13 +424,13 @@ impl Storage {
         let audio_file_path = obj.get("audioFilePath").and_then(|v| v.as_str());
         let raw_json = serde_json::to_string(record).unwrap_or_else(|_| "{}".to_string());
 
-        db.execute(
+        tx.execute(
             "INSERT INTO history_records (id, list_order, timestamp, favorite, char_count, duration_sec, is_empty, app_id, app_name, audio_file_path, raw_json)
              VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![id, timestamp, favorite as i32, char_count, duration_sec, is_empty as i32, app_id, app_name, audio_file_path, raw_json],
         )?;
 
-        Ok(())
+        tx.commit()
     }
 
     pub fn history_update(&self, id: &str, patch: &Value) -> SqlResult<()> {
@@ -444,24 +475,25 @@ impl Storage {
     }
 
     pub fn history_delete(&self, id: &str) -> SqlResult<()> {
-        let db = self.db.lock().unwrap();
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
 
-        let row: Option<(i64, String)> = db.query_row(
-            "SELECT list_order, raw_json FROM history_records WHERE id = ?1",
+        let row: Option<i64> = tx.query_row(
+            "SELECT list_order FROM history_records WHERE id = ?1",
             params![id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).ok();
+            |row| row.get(0),
+        ).optional()?;
 
-        let (list_order, _) = match row {
+        let list_order = match row {
             Some(r) => r,
             None => return Ok(()),
         };
 
 
-        db.execute("DELETE FROM history_records WHERE id = ?1", params![id])?;
-        db.execute("UPDATE history_records SET list_order = list_order - 1 WHERE list_order > ?1", params![list_order])?;
+        tx.execute("DELETE FROM history_records WHERE id = ?1", params![id])?;
+        tx.execute("UPDATE history_records SET list_order = list_order - 1 WHERE list_order > ?1", params![list_order])?;
 
-        Ok(())
+        tx.commit()
     }
 
     // ─── Collections ───
@@ -599,8 +631,10 @@ impl Storage {
     }
 
     fn replace_collection(&self, key: &str, items: &[Value]) -> SqlResult<()> {
-        let db = self.db.lock().unwrap();
-        Self::replace_collection_on(&db, key, items)
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        Self::replace_collection_on(&tx, key, items)?;
+        tx.commit()
     }
 
 }
