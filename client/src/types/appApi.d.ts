@@ -166,7 +166,6 @@ export interface AppAPI {
   readDiagnosticsZip: (path: string) => Promise<number[] | null>
   readLogFile: (logType: 'frontend' | 'ptt') => Promise<string | null>
   onOverlayState: (cb: (data: unknown) => void) => void
-  onActiveAppContext: (cb: (data: ActiveAppContext | null) => void) => () => void
   onPTTDown: (cb: (data?: unknown) => void) => void
   onPTTUp: (cb: (data?: unknown) => void) => void
   onPTTToggle: (cb: (data?: unknown) => void) => void

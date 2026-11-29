@@ -1,6 +1,5 @@
 use crate::context::{AppContext, ContextDetector};
 use crate::inject;
-use crate::window::WindowState;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
@@ -26,7 +25,6 @@ pub fn paste_text(
     focus_hwnd: Option<String>,
     restore_clipboard: Option<bool>,
     app: AppHandle,
-    window_state: State<WindowState>,
 ) -> Result<PasteResult, String> {
     let restore_clipboard = restore_clipboard.unwrap_or(false);
     let clipboard_owner = app.get_webview_window("main")
@@ -53,20 +51,8 @@ pub fn paste_text(
         }
     };
 
-    // If injection failed because target is not editable, trigger overlay fallback
-    if !result.ok {
-        if result.reason.as_deref() == Some("not_editable") {
-            let _ = inject_to_clipboard(&text, clipboard_owner);
-
-            let fallback_data = serde_json::json!({
-                "state": "fallback",
-                "text": text,
-                "reason": "not_editable",
-            });
-            window_state.update_overlay_state(&app, &fallback_data);
-        }
-    }
-
+    // The recorder owns the fallback card. Failed insertion must never copy
+    // the transcript automatically; only an explicit Copy may do so.
     Ok(PasteResult {
         ok: result.ok,
         strategy: result.strategy,

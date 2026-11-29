@@ -156,14 +156,3 @@ jobs:
             partialCache = $env:PARTIAL_CACHE
           } | ConvertTo-Json | Set-Content target/ci-metrics/build.json
           "Complete cache: $env:COMPLETE_CACHE; partial cache: $env:PARTIAL_CACHE" >> $env:GITHUB_STEP_SUMMARY
-      - name: Upload Cargo timings and build metrics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-cargo-timings-${{ github.run_attempt }}${{ inputs.profile && format('-{0}', inputs.profile) || '' }}
-          path: |
-            client/src-tauri/target/cargo-timings/*.html
-            .github/tools/updater-verifier/target/cargo-timings/*.html
-            target/ci-metrics/*
-          if-no-files-found: warn
-          retention-days: 7

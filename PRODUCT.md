@@ -13,6 +13,7 @@ profile. The active-profile test uses saved settings and the bundled audio sampl
 
 Cloud ASR settings are captured when recording starts. Changing the active profile,
 API key, upload format or prompts during recording applies to the next recording.
+The history model label describes the settings used for that recording.
 
 Explicit saves, exports, imports, copies and deletions report their completed result.
 Compact notifications use green for success and red for failure; cancellation is
@@ -73,6 +74,8 @@ Cloud processing waits within a bounded budget based on audio duration and a con
 WAV/base64 upload at 128 Kibit/s, regardless of the selected codec or HTTP protocol.
 For a five-minute recording this allows about twenty minutes for upload and response;
 faster responses are used immediately and the user can cancel while waiting.
+Chat ASR ignores provider reasoning content and rejects explicitly truncated or
+filtered completions rather than inserting partial transcripts.
 At the final time limit, the app reports that audio is not saved and must be recorded
 again. It never promises an audio retry from history.
 When clipboard protection is enabled, insertion backs up supported clipboard formats

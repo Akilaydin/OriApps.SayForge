@@ -596,6 +596,7 @@ export class RecorderOrchestrator {
   }
 
   cleanup() {
+    this.finishRun(this.activeRunId)
     this.clearProcessingTimeout()
     this.clearMicMutedAutoCancelTimer()
     this.micMuteProbeSequence++
@@ -1378,6 +1379,7 @@ export class RecorderOrchestrator {
     let activeAppContext: ActiveAppContext | null
     try {
       const recordingContext = await bridge.getRecordingContext()
+      if (!this.isRunCurrent(runId)) return
       activeAppContext = recordingContext.appContext as unknown as ActiveAppContext
       this.cachedProbeResult = recordingContext.probe as unknown as ProbeResult
       addRuntimeEvent('info', 'recorder', 'Insertion probe cached at recording start', {
@@ -1389,6 +1391,7 @@ export class RecorderOrchestrator {
         verdict: this.cachedProbeResult.verdict,
       })
     } catch {
+      if (!this.isRunCurrent(runId)) return
       activeAppContext = null
       this.cachedProbeResult = null
     }
@@ -1504,10 +1507,7 @@ export class RecorderOrchestrator {
         ),
       ])
       resolveCaptureReady!()
-      if (!this.isRunCurrent(runId)) {
-        await stopCapture().catch(() => { })
-        return
-      }
+      if (!this.isRunCurrent(runId)) return
 
       // Both WebSocket and mic are ready — send start command
       const started = this.provider.start(promptOpts)
@@ -1562,11 +1562,13 @@ export class RecorderOrchestrator {
 
     } catch (error) {
       resolveCaptureReady!()
+      if (!this.isRunCurrent(runId)) return
       this.startRecordingLock = false
       this.pendingStopWhileStarting = false
       this.restoreSystemMuteIfNeeded()
       addRuntimeEvent('error', 'recorder', 'Failed to start recording', { error: String(error) })
       try { await stopCapture() } catch { /* ignore */ }
+      if (!this.isRunCurrent(runId)) return
       this.finishRun(runId)
       this.provider.cancel()
       const errMsg = String(error)
@@ -2021,12 +2023,6 @@ export class RecorderOrchestrator {
     }
   }
 
-  private async buildProviderMetadata(): Promise<{ asrProvider?: string }> {
-    const asrProviderKey = await getSetting('cloudAsr.provider', '') as string
-    const asrSelectedModel = await getSetting('cloudAsr.model', '') as string
-    return { asrProvider: asrProviderKey ? resolveAsrDisplayModel(asrProviderKey, asrSelectedModel) : 'cloud' }
-  }
-
   private computeProcessingTimeoutMs(audioDurationSec: number) {
     return _computeProcessingTimeoutMs(audioDurationSec, this.provider.mode)
   }
@@ -2106,12 +2102,6 @@ export class RecorderOrchestrator {
           await this.discardCanceledHistory(historyArtifact)
           return
         }
-        const providerMeta = await this.buildProviderMetadata()
-        if (this.isRunCanceled(runId)) {
-          await this.discardCanceledHistory(historyArtifact)
-          return
-        }
-
         this.pendingHistoryArtifact = historyArtifact
         await addHistory({
           id: recordId,
@@ -2138,7 +2128,7 @@ export class RecorderOrchestrator {
               ? 'empty_after_processing'
               : 'no_transcript',
           ...this.buildHistoryMetadata(appContext),
-          ...providerMeta,
+          asrProvider: result.asrEngine ? resolveAsrDisplayModel(result.asrEngine, result.asrModel) : 'cloud',
         })
         if (this.isRunCanceled(runId)) {
           await this.discardCanceledHistory(historyArtifact)

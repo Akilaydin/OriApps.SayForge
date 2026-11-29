@@ -7,6 +7,7 @@
 //       400 invalid_parameter_error "The provided URL does not appear to be valid."
 
 use super::diag;
+use super::chat_response::response_text;
 use super::types::{AsrProviderConfig, AsrResult, TestResult};
 use base64::Engine;
 use std::time::Instant;
@@ -266,25 +267,6 @@ fn build_body(
 }
 
 ///
-fn extract_text(data: &serde_json::Value) -> String {
-    let content = data
-        .get("choices")
-        .and_then(|c| c.get(0))
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"));
-    match content {
-        Some(serde_json::Value::String(s)) => s.trim().to_string(),
-        Some(serde_json::Value::Array(items)) => items
-            .iter()
-            .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
-            .collect::<Vec<_>>()
-            .join("")
-            .trim()
-            .to_string(),
-        _ => String::new(),
-    }
-}
-
 pub async fn transcribe(
     audio_pcm_b64: &str,
     sample_rate: u32,
@@ -374,7 +356,9 @@ pub async fn transcribe(
         )
     })?;
 
-    let text = extract_text(&data);
+    let text = response_text(&data).map_err(|reason| {
+        diag::fail(scope, "response_content", format!("ASR response rejected: {reason}"))
+    })?;
     if text.is_empty() {
         diag::empty_result(
             scope,
@@ -616,7 +600,7 @@ mod tests {
         let as_string = serde_json::json!({
             "choices": [{ "message": { "content": "  Speech transcription passed. " } }]
         });
-        assert_eq!(extract_text(&as_string), "Speech transcription passed.");
+        assert_eq!(response_text(&as_string).unwrap(), "Speech transcription passed.");
 
         let as_array = serde_json::json!({
             "choices": [{ "message": { "content": [
@@ -624,9 +608,9 @@ mod tests {
                 { "type": "text", "text": "tion passed." },
             ] } }]
         });
-        assert_eq!(extract_text(&as_array), "Speech transcription passed.");
+        assert_eq!(response_text(&as_array).unwrap(), "Speech transcription passed.");
 
-        assert_eq!(extract_text(&serde_json::json!({})), "");
-        assert_eq!(extract_text(&serde_json::json!({ "choices": [] })), "");
+        assert_eq!(response_text(&serde_json::json!({})).unwrap(), "");
+        assert_eq!(response_text(&serde_json::json!({ "choices": [] })).unwrap(), "");
     }
 }

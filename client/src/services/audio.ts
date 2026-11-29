@@ -24,6 +24,13 @@ let actualSampleRate = 16000
 let firstPCMFrameLogged = false
 let firstRmsLogged = false
 let usingFallback = false
+let captureGeneration = 0
+let startupFallbackTimer: ReturnType<typeof setTimeout> | null = null
+let workletMonitorTimer: ReturnType<typeof setTimeout> | null = null
+
+function assertCaptureCurrent(generation: number) {
+  if (generation !== captureGeneration) throw new DOMException('Audio capture canceled', 'AbortError')
+}
 
 const TARGET_SAMPLE_RATE = 16000
 
@@ -285,6 +292,14 @@ function createAudioContext() {
 }
 
 async function teardownCapture() {
+  if (startupFallbackTimer !== null) {
+    clearTimeout(startupFallbackTimer)
+    startupFallbackTimer = null
+  }
+  if (workletMonitorTimer !== null) {
+    clearTimeout(workletMonitorTimer)
+    workletMonitorTimer = null
+  }
   if (workletNode) {
     try { workletNode.port.onmessage = null } catch { /* ignore */ }
     try { workletNode.disconnect() } catch { /* ignore */ }
@@ -312,11 +327,17 @@ async function teardownCapture() {
     mediaStream = null
   }
 
-  if (audioCtx && audioCtx.state !== 'closed') {
-    await audioCtx.close().catch(() => { })
-  }
+  // Detach all shared state before the first await: a new capture may start
+  // while the previous AudioContext is still closing.
+  const ctx = audioCtx
   audioCtx = null
   actualSampleRate = TARGET_SAMPLE_RATE
+  onAudioData = null
+  onVolumeChange = null
+  onPCMFrame = null
+  if (ctx && ctx.state !== 'closed') {
+    await ctx.close().catch(() => { })
+  }
 }
 
 // ── Resampler state for ScriptProcessorNode fallback ──
@@ -401,6 +422,7 @@ function setupScriptProcessorFallback(ctx: AudioContext, src: AudioNode) {
   let captureStartTime = performance.now()
 
   spn.onaudioprocess = (event) => {
+    if (audioCtx !== ctx || scriptNode !== spn) return
     const input = event.inputBuffer.getChannelData(0)
     const { pcm, rms } = resampleToInt16(input, ctx.sampleRate)
 
@@ -467,27 +489,34 @@ function setupScriptProcessorFallback(ctx: AudioContext, src: AudioNode) {
   })
 }
 
-async function tryLoadAudioWorklet(ctx: AudioContext): Promise<boolean> {
+async function loadWorkletModule(ctx: AudioContext, url: string) {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      ctx.audioWorklet.addModule(url),
+      new Promise<void>((_, reject) => { timeout = setTimeout(() => reject(new Error('addModule timeout')), 3000) }),
+    ])
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout)
+  }
+}
+
+async function tryLoadAudioWorklet(ctx: AudioContext, generation: number): Promise<boolean> {
   try {
     const dataUrl = 'data:application/javascript;base64,' + btoa(PCM_WORKLET_CODE)
-    await Promise.race([
-      ctx.audioWorklet.addModule(dataUrl),
-      new Promise<void>((_, reject) => setTimeout(() => reject(new Error('addModule timeout')), 3000)),
-    ])
+    await loadWorkletModule(ctx, dataUrl)
     console.log('[audio-diag] AudioWorklet module loaded (data URL)')
     return true
   } catch (dataUrlErr) {
     console.warn('[audio-diag] data URL addModule failed:', dataUrlErr)
   }
 
+  assertCaptureCurrent(generation)
   try {
     const blob = new Blob([PCM_WORKLET_CODE], { type: 'application/javascript' })
     const blobUrl = URL.createObjectURL(blob)
     try {
-      await Promise.race([
-        ctx.audioWorklet.addModule(blobUrl),
-        new Promise<void>((_, reject) => setTimeout(() => reject(new Error('addModule timeout')), 3000)),
-      ])
+      await loadWorkletModule(ctx, blobUrl)
       console.log('[audio-diag] AudioWorklet module loaded (Blob URL)')
       return true
     } finally {
@@ -522,6 +551,7 @@ function setupAudioWorkletNode(ctx: AudioContext, src: AudioNode): AudioWorkletN
   let captureStartTime = performance.now()
 
   node.port.onmessage = (e) => {
+    if (audioCtx !== ctx || workletNode !== node) return
     node.dispatchEvent(new Event('worklet-data'))
 
     if (typeof e.data.sampleRate === 'number') {
@@ -594,6 +624,7 @@ export async function startCapture(
   noiseSuppression: boolean = true,
   micGain: MicGainSettings = { enabled: DEFAULT_MIC_GAIN_ENABLED, db: DEFAULT_MIC_GAIN_DB },
 ) {
+  const generation = ++captureGeneration
   // Always tear down previous capture to prevent stale state leaks
   const hadPriorCtx = audioCtx !== null
   const hadPriorWorklet = workletNode !== null
@@ -613,6 +644,7 @@ export async function startCapture(
     })
   }
   await teardownCapture()
+  assertCaptureCurrent(generation)
 
   onAudioData = onData
   onVolumeChange = onVolume ?? null
@@ -626,8 +658,13 @@ export async function startCapture(
 
   try {
     console.log('[audio-diag] getUserMedia starting...', { deviceId: deviceId || 'default' })
-    mediaStream = await navigator.mediaDevices.getUserMedia(constraints)
-    const track = mediaStream.getAudioTracks()[0] || null
+    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    if (generation !== captureGeneration) {
+      stream.getTracks().forEach((track) => track.stop())
+      assertCaptureCurrent(generation)
+    }
+    mediaStream = stream
+    const track = stream.getAudioTracks()[0] || null
     const settings = track?.getSettings?.()
     const activeMicrophone: ActiveMicrophoneInfo = {
       // Prefer the resolved track setting over the requested id. In system-default mode
@@ -637,9 +674,10 @@ export async function startCapture(
       label: String(track?.label || ''),
       devices: await snapshotInputEndpoints(),
     }
+    assertCaptureCurrent(generation)
 
     console.log('[audio-diag] getUserMedia success', {
-      trackCount: mediaStream.getAudioTracks().length,
+      trackCount: stream.getAudioTracks().length,
       trackLabel: track?.label,
       trackEnabled: track?.enabled,
       trackMuted: track?.muted,
@@ -656,9 +694,10 @@ export async function startCapture(
       trackSettings: settings || null,
     })
 
-    audioCtx = createAudioContext()
-    actualSampleRate = audioCtx.sampleRate || TARGET_SAMPLE_RATE
-    const nativeSixteenK = audioCtx.sampleRate === TARGET_SAMPLE_RATE
+    const ctx = createAudioContext()
+    audioCtx = ctx
+    actualSampleRate = ctx.sampleRate || TARGET_SAMPLE_RATE
+    const nativeSixteenK = ctx.sampleRate === TARGET_SAMPLE_RATE
     console.log('[audio-diag] AudioContext created', {
       state: audioCtx.state,
       sampleRate: audioCtx.sampleRate,
@@ -670,60 +709,64 @@ export async function startCapture(
       targetSampleRate: TARGET_SAMPLE_RATE,
     })
 
-    sourceNode = audioCtx.createMediaStreamSource(mediaStream)
-    inputGainNode = createMicrophoneDigitalGain(audioCtx, sourceNode, micGain)
+    sourceNode = ctx.createMediaStreamSource(stream)
+    const gain = createMicrophoneDigitalGain(ctx, sourceNode, micGain)
+    inputGainNode = gain
 
     // Try AudioWorklet, with ScriptProcessor fallback
-    const fallbackCtx = audioCtx
-    const fallbackSrc = inputGainNode
     const fallbackTimerId = setTimeout(() => {
-      if (!usingFallback && fallbackCtx === audioCtx && fallbackSrc === inputGainNode) {
+      if (generation === captureGeneration && !usingFallback && ctx === audioCtx && gain === inputGainNode) {
         console.warn('[audio-diag] AudioWorklet timed out (1.5s); switching to ScriptProcessorNode')
         addRuntimeEvent('warn', 'audio', 'AudioWorklet timed out; switching to ScriptProcessorNode fallback')
-        setupScriptProcessorFallback(fallbackCtx, fallbackSrc)
+        setupScriptProcessorFallback(ctx, gain)
       }
     }, 1500)
+    startupFallbackTimer = fallbackTimerId
 
-    const workletLoaded = await tryLoadAudioWorklet(audioCtx)
+    const workletLoaded = await tryLoadAudioWorklet(ctx, generation)
+    assertCaptureCurrent(generation)
 
-    if (audioCtx.state === 'suspended') {
+    if (ctx.state === 'suspended') {
       console.log('[audio-diag] AudioContext is suspended, resuming...')
-      await audioCtx.resume()
-      console.log('[audio-diag] AudioContext resumed, state:', audioCtx.state)
+      await ctx.resume()
+      assertCaptureCurrent(generation)
+      console.log('[audio-diag] AudioContext resumed, state:', ctx.state)
     }
+    clearTimeout(fallbackTimerId)
+    startupFallbackTimer = null
 
     if (!workletLoaded) {
-      clearTimeout(fallbackTimerId)
       if (!usingFallback) {
         console.log('[audio-diag] AudioWorklet unavailable, using ScriptProcessorNode directly')
-        setupScriptProcessorFallback(audioCtx, inputGainNode)
+        setupScriptProcessorFallback(ctx, gain)
       }
       return activeMicrophone
     }
 
-    clearTimeout(fallbackTimerId)
     if (usingFallback) {
       console.log('[audio-diag] ScriptProcessorNode already active, skipping worklet setup')
       return activeMicrophone
     }
 
     // AudioWorklet loaded — set up node and monitor for data
-    workletNode = setupAudioWorkletNode(audioCtx, inputGainNode)
+    workletNode = setupAudioWorkletNode(ctx, gain)
 
     // Secondary monitor: if worklet loaded but no data within 800ms, switch
     let gotWorkletData = false
     workletNode.addEventListener('worklet-data', () => { gotWorkletData = true }, { once: true })
-    setTimeout(() => {
-      if (!gotWorkletData && !usingFallback && fallbackCtx === audioCtx && fallbackSrc === inputGainNode) {
+    workletMonitorTimer = setTimeout(() => {
+      if (generation === captureGeneration && !gotWorkletData && !usingFallback && ctx === audioCtx && gain === inputGainNode) {
         console.warn('[audio-diag] AudioWorklet produced no data (800ms); switching to ScriptProcessorNode')
         addRuntimeEvent('warn', 'audio', 'AudioWorklet was silent; switching to ScriptProcessorNode fallback')
-        setupScriptProcessorFallback(fallbackCtx, fallbackSrc)
+        setupScriptProcessorFallback(ctx, gain)
       }
     }, 800)
 
     return activeMicrophone
 
   } catch (error) {
+    // A superseded setup must never tear down the newer session.
+    if (generation !== captureGeneration) throw error
     await teardownCapture()
     addRuntimeEvent('error', 'audio', 'Failed to start microphone capture', {
       requestedDeviceId: deviceId || 'default',
@@ -734,6 +777,7 @@ export async function startCapture(
 }
 
 export async function stopCapture() {
+  ++captureGeneration
   const finalCtxRate = audioCtx?.sampleRate
   console.log('[audio-diag] stopCapture final summary', {
     contextSampleRate: finalCtxRate,
@@ -750,8 +794,4 @@ export async function stopCapture() {
   })
 
   await teardownCapture()
-
-  onAudioData = null
-  onVolumeChange = null
-  onPCMFrame = null
 }

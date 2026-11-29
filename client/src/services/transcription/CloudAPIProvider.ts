@@ -71,7 +71,11 @@ export class CloudAPIProvider extends BufferedProvider {
     this.callbacks.onASR?.({ text: asrText, asrMs, durationSec })
     if (!this.isRunCurrent(runId)) return
 
-    this.callbacks.onFinal?.({ asrText, asrMs, durationSec })
+    this.callbacks.onFinal?.({
+      asrText, asrMs, durationSec,
+      asrEngine: asrConfig.provider,
+      asrModel: typeof asrConfig.extra?.model === 'string' ? asrConfig.extra.model : undefined,
+    })
     if (this.isRunCurrent(runId)) this.callbacks.onDone?.()
   }
 }

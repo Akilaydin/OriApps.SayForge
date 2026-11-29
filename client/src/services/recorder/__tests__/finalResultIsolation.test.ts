@@ -83,6 +83,13 @@ describe('final result isolation after removing the audio archive', () => {
     expect(insert).toHaveBeenCalledWith('Synthetic text', expect.objectContaining({ runId: 1 }))
   })
 
+  it('persists the ASR model from the completed run, not current settings', async () => {
+    const recorder = session()
+    vi.spyOn(recorder, 'handleTextInsertion').mockResolvedValue(undefined)
+    await recorder.processFinalResult({ ...result, asrEngine: 'openai_compat', asrModel: 'recording-model' }, context(), options)
+    expect(mocks.add).toHaveBeenCalledWith(expect.objectContaining({ asrProvider: 'recording-model' }))
+  })
+
   it('removes only the pending history entry when canceled during a storage write', async () => {
     let finish!: () => void, started!: () => void
     const writing = new Promise<void>((resolve) => { started = resolve })
