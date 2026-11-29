@@ -131,6 +131,13 @@ export class OverlayService {
   private enterTransientState(mode: bridge.EscapeActionMode, token = 0) {
     this.stopCardKeepAlive()
     this.setEscapeMode(mode, token)
+    // Processing may outlive the native Escape lease. Refresh only while this
+    // run owns the overlay; every transition/disable clears the interval.
+    if (mode === 'cancel_processing' && token > 0) {
+      this.cardKeepAliveId = setInterval(() => {
+        this.setEscapeMode(mode, token)
+      }, CARD_KEEPALIVE_INTERVAL_MS)
+    }
   }
 
   private failureCardPayload() {

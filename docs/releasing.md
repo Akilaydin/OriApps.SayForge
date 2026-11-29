@@ -7,7 +7,8 @@ There is no draft or approval step. Signed releases support an optional in-app u
 
 ## Prepare a version
 
-1. Merge the reviewed application changes into `main`; update `CHANGELOG.md` when needed.
+1. Merge the reviewed application changes into `main`. Release history and exact
+   source changes are available through GitHub Releases and Git tags; see `CHANGELOG.md`.
 2. Open and merge a PR from `main` into `release`. The release workflow chooses the
    next stable patch above existing stable tags/releases automatically when the
    checked-in version is already reserved. A deliberately prepared higher version

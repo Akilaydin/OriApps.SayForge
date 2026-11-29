@@ -71,6 +71,17 @@ describe('optional AI correction', () => {
     expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('secret details')
   })
 
+  it('records safe HTTP diagnostics without the provider response body', async () => {
+    mocks.invoke.mockRejectedValueOnce('sayforge_error:provider_rate_limit:HTTP 429 Synthetic private response')
+    expect((await correctTranscript('Raw transcript'))?.text).toBe('Raw transcript')
+    expect(mocks.log).toHaveBeenCalledWith('warn', 'ai_correction',
+      'Correction request failed; using ASR text', expect.objectContaining({
+        diagnostic: expect.objectContaining({ code: 'provider_rate_limit', httpStatus: 429 }),
+        elapsedMs: expect.any(Number),
+      }))
+    expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('Synthetic private response')
+  })
+
   it('drops an old run before the request if recording was canceled while reading settings', async () => {
     let resolveSettings!: (value: typeof configured) => void
     mocks.load.mockReturnValue(new Promise((resolve) => { resolveSettings = resolve }))
@@ -102,6 +113,11 @@ describe('optional AI correction', () => {
       await Promise.resolve()
       await vi.advanceTimersByTimeAsync(16_000)
       expect(await pending).toEqual({ text: 'Raw transcript', elapsedMs: 16_000, status: 'failed' })
+      expect(mocks.log).toHaveBeenCalledWith('warn', 'ai_correction',
+        'Correction request failed; using ASR text', expect.objectContaining({
+          diagnostic: expect.objectContaining({ kind: 'timeout' }),
+          elapsedMs: 16_000,
+        }))
     } finally {
       vi.useRealTimers()
     }

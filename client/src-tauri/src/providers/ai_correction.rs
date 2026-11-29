@@ -1,4 +1,5 @@
 use crate::error_protocol;
+use super::{chat_response::response_text, diag};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::IpAddr;
@@ -6,9 +7,7 @@ use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_SYSTEM_PROMPT: &str = "You are an accurate speech transcription proofreader. Return only the corrected transcription, preserving the speaker's language and meaning.";
-static THINKING_BLOCK: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
-    regex::Regex::new(r"(?is)<think>.*?</think>").expect("valid thinking tag pattern")
-});
+const SCOPE: &str = "ai-correction";
 // Never follow HTTP redirects: even a secure endpoint could redirect a request
 // containing the transcript and API key to an unencrypted destination.
 static CORRECTION_HTTP: once_cell::sync::Lazy<reqwest::Client> = once_cell::sync::Lazy::new(|| {
@@ -117,31 +116,6 @@ fn chat_request(url: reqwest::Url, config: &AiConfig, body: &Value) -> reqwest::
         .timeout(TIMEOUT)
 }
 
-fn response_text(body: &Value) -> Option<String> {
-    // The model may provide a nonempty but incomplete prefix when its output
-    // token limit is hit. Never paste that prefix in place of the full ASR text.
-    if matches!(
-        body.pointer("/choices/0/finish_reason")
-            .and_then(Value::as_str),
-        Some("length" | "content_filter" | "tool_calls" | "function_call")
-    ) {
-        return None;
-    }
-    let content = body.pointer("/choices/0/message/content")?;
-    let text = match content {
-        Value::String(value) => value.to_string(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
-            .collect::<String>(),
-        _ => return None,
-    };
-    let clean = THINKING_BLOCK.replace_all(&text, "");
-    let trimmed = clean.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 fn request_error(error: &reqwest::Error) -> String {
     if error.is_timeout() {
         error_protocol::encode("provider_timeout", "AI correction timed out")
@@ -179,7 +153,10 @@ pub async fn cloud_polish(request: CloudPolishRequest) -> Result<PolishResult, S
         ));
     }
 
-    let url = chat_url(&request.ai_config.api_url)?;
+    let url = chat_url(&request.ai_config.api_url).map_err(|error| {
+        diag::log(SCOPE, "config", "FAILED code=connect_failed");
+        error
+    })?;
     let body = chat_body(
         &request.ai_config,
         &request.text,
@@ -189,18 +166,43 @@ pub async fn cloud_polish(request: CloudPolishRequest) -> Result<PolishResult, S
     let response = chat_request(url, &request.ai_config, &body)
         .send()
         .await
-        .map_err(|error| request_error(&error))?;
+        .map_err(|error| {
+            let failure = request_error(&error);
+            diag::log(SCOPE, "http_send", &format!("FAILED code={} elapsed={}ms",
+                error_protocol::code(&failure).unwrap_or("connect_failed"), started.elapsed().as_millis()));
+            failure
+        })?;
     if !response.status().is_success() {
-        return Err(http_error(response.status()));
+        let status = response.status();
+        let failure = http_error(status);
+        diag::log(SCOPE, "http_status", &format!("FAILED code={} http={} elapsed={}ms",
+            error_protocol::code(&failure).unwrap_or("connect_failed"), status.as_u16(), started.elapsed().as_millis()));
+        return Err(failure);
     }
 
     let payload: Value = response
         .json()
         .await
-        .map_err(|_| error_protocol::encode("connect_failed", "Invalid AI correction response"))?;
-    // An empty provider response is not a successful correction. Let the
-    // frontend record the failure and fall back to the original ASR text.
-    let text = response_text(&payload).unwrap_or_default();
+        .map_err(|error| {
+            let failure = if error.is_timeout() { request_error(&error) }
+                else { error_protocol::encode("connect_failed", "Invalid AI correction response") };
+            diag::log(SCOPE, "read_body", &format!("FAILED code={} elapsed={}ms",
+                error_protocol::code(&failure).unwrap_or("connect_failed"), started.elapsed().as_millis()));
+            failure
+        })?;
+    // Only a fixed category is logged, never raw provider content.
+    let text = match response_text(&payload) {
+        Ok(text) if !text.is_empty() => text,
+        Ok(_) => {
+            diag::log(SCOPE, "response_content", &format!("FAILED reason=empty elapsed={}ms", started.elapsed().as_millis()));
+            return Err(error_protocol::encode("connect_failed", "AI correction returned no text"));
+        }
+        Err(reason) => {
+            diag::log(SCOPE, "response_content", &format!("FAILED reason={reason} elapsed={}ms", started.elapsed().as_millis()));
+            return Err(error_protocol::encode("connect_failed", format!("AI correction response rejected: {reason}")));
+        }
+    };
+    diag::ok(SCOPE, started.elapsed().as_millis() as u64, text.chars().count());
     Ok(PolishResult {
         text,
         elapsed_ms: started.elapsed().as_millis() as u64,
@@ -321,26 +323,26 @@ mod tests {
     #[test]
     fn response_supports_string_and_text_parts() {
         let plain = json!({"choices": [{"message": {"content": "  Corrected.  "}}]});
-        assert_eq!(response_text(&plain).as_deref(), Some("Corrected."));
+        assert_eq!(response_text(&plain).as_deref(), Ok("Corrected."));
 
         let array = json!({"choices": [{"message": {"content": [
             {"type": "text", "text": "Correct "},
             {"type": "image_url", "image_url": "synthetic"},
             {"type": "text", "text": "text."}
         ]}}]});
-        assert_eq!(response_text(&array).as_deref(), Some("Correct text."));
+        assert_eq!(response_text(&array).as_deref(), Ok("Correct text."));
         let reasoning = json!({"choices": [{"message": {"content": "<think>Internal reasoning</think>Corrected."}}]});
-        assert_eq!(response_text(&reasoning).as_deref(), Some("Corrected."));
+        assert_eq!(response_text(&reasoning).as_deref(), Ok("Corrected."));
         let truncated = json!({"choices": [{"finish_reason": "length", "message": {"content": "Incomplete but nonempty"}}]});
-        assert_eq!(response_text(&truncated), None);
+        assert_eq!(response_text(&truncated), Err("length"));
         let filtered = json!({"choices": [{"finish_reason": "content_filter", "message": {"content": "Partial text"}}]});
-        assert_eq!(response_text(&filtered), None);
+        assert_eq!(response_text(&filtered), Err("content_filter"));
         let completed = json!({"choices": [{"finish_reason": "stop", "message": {"content": "Complete text"}}]});
-        assert_eq!(response_text(&completed).as_deref(), Some("Complete text"));
-        assert_eq!(response_text(&json!({"choices": []})), None);
+        assert_eq!(response_text(&completed).as_deref(), Ok("Complete text"));
+        assert_eq!(response_text(&json!({"choices": []})), Ok(String::new()));
         assert_eq!(
             response_text(&json!({"choices": [{"message": {"content": "  "}}]})),
-            None
+            Ok(String::new())
         );
     }
 

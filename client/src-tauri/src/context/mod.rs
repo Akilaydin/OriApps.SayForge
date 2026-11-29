@@ -1,12 +1,12 @@
 //! Window context detection — captures information about the foreground window
 //! and focused element to determine text injection strategy.
-//! Also runs a WinEvent hook to push context updates when the foreground window changes.
+//! A lightweight foreground-change hook keeps the overlay above other windows.
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 #[cfg(windows)]
 use windows::Win32::Foundation::HWND;
@@ -101,8 +101,7 @@ impl ContextDetector {
         self.cached_context.lock().unwrap().clone()
     }
 
-    /// Start the WinEvent hook that monitors foreground window changes
-    /// and pushes active-app-context events to the frontend
+    /// Reassert the overlay on foreground changes. Capture context only on demand.
     #[cfg(windows)]
     pub fn start_winevent_hook(&self, app: &AppHandle) {
         if self.winevent_running.swap(true, Ordering::SeqCst) {
@@ -110,8 +109,6 @@ impl ContextDetector {
         }
 
         let app_handle = app.clone();
-        let cached = Arc::new(Mutex::new(None::<AppContext>));
-        let cached_for_cb = cached.clone();
 
         thread::spawn(move || {
             use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -121,17 +118,14 @@ impl ContextDetector {
 
             // WinEvent constants
             const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
-            const EVENT_OBJECT_FOCUS: u32 = 0x8005;
             const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 
             // Store app handle in thread-local for the callback
             thread_local! {
                 static APP: std::cell::RefCell<Option<AppHandle>> = std::cell::RefCell::new(None);
-                static CACHED: std::cell::RefCell<Option<Arc<Mutex<Option<AppContext>>>>> = std::cell::RefCell::new(None);
             }
 
             APP.with(|a| *a.borrow_mut() = Some(app_handle));
-            CACHED.with(|c| *c.borrow_mut() = Some(cached_for_cb));
 
             unsafe extern "system" fn winevent_proc(
                 _hook: HWINEVENTHOOK,
@@ -142,22 +136,10 @@ impl ContextDetector {
                 _event_thread: u32,
                 _event_time: u32,
             ) {
-                // Debounce: small delay to let focus settle
-                std::thread::sleep(std::time::Duration::from_millis(50));
-
-                let ctx = capture_context("winevent");
-
                 APP.with(|a| {
                     if let Some(app) = a.borrow().as_ref() {
-                        let _ = app.emit("active-app-context", &ctx);
                         app.state::<crate::window::WindowState>()
                             .reassert_overlay_topmost_if_visible(app);
-                    }
-                });
-
-                CACHED.with(|c| {
-                    if let Some(cache) = c.borrow().as_ref() {
-                        *cache.lock().unwrap() = Some(ctx);
                     }
                 });
             }
@@ -166,16 +148,6 @@ impl ContextDetector {
                 let _fg_hook = SetWinEventHook(
                     EVENT_SYSTEM_FOREGROUND,
                     EVENT_SYSTEM_FOREGROUND,
-                    None,
-                    Some(winevent_proc),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT,
-                );
-
-                let _focus_hook = SetWinEventHook(
-                    EVENT_OBJECT_FOCUS,
-                    EVENT_OBJECT_FOCUS,
                     None,
                     Some(winevent_proc),
                     0,

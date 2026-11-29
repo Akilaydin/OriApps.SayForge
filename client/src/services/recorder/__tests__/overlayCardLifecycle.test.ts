@@ -116,6 +116,37 @@ describe('overlay card lifecycle', () => {
     }
   })
 
+  it('renews processing Escape across the native two-minute deadline and releases it on insertion', async () => {
+    const service = newService()
+    service.showThinking(300, 42)
+    vi.advanceTimersByTime(20 * 60 * 1000)
+    expect(mocks.setEscapeActionMode.mock.calls.length).toBeGreaterThan(120)
+    expect(mocks.setEscapeActionMode.mock.calls.every(([mode, token]) =>
+      mode === 'cancel_processing' && token === 42)).toBe(true)
+    await service.disableEscapeAction()
+    expect(mocks.setEscapeActionMode).toHaveBeenLastCalledWith('off', 0)
+    mocks.setEscapeActionMode.mockClear()
+    vi.advanceTimersByTime(KEEPALIVE_MS * 3)
+    expect(mocks.setEscapeActionMode).not.toHaveBeenCalled()
+  })
+
+  it('never refreshes a previous processing token after cancellation or a new run', () => {
+    const service = newService()
+    service.showThinking(10, 1)
+    service.showCanceled()
+    service.showWaiting()
+    service.showThinking(10, 2)
+    mocks.setEscapeActionMode.mockClear()
+    vi.advanceTimersByTime(KEEPALIVE_MS * 3)
+    expect(mocks.setEscapeActionMode.mock.calls).toEqual([
+      ['cancel_processing', 2], ['cancel_processing', 2], ['cancel_processing', 2],
+    ])
+    service.hide()
+    mocks.setEscapeActionMode.mockClear()
+    vi.advanceTimersByTime(KEEPALIVE_MS * 3)
+    expect(mocks.setEscapeActionMode).not.toHaveBeenCalled()
+  })
+
   it('result cards register Ctrl+C and Esc while failures only use Esc', () => {
     const service = newService()
     service.showFallback('What is the weather today?', 'not_editable', 7)
