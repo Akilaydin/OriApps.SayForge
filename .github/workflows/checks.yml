@@ -107,6 +107,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed.' }
           npm run i18n:check
           if ($LASTEXITCODE -ne 0) { throw 'English UI verification failed.' }
+      - name: Prepare pinned native ASR
+        run: ./.github/scripts/prepare-native-asr.ps1
       - name: Rust tests
         id: rust-tests
         working-directory: client/src-tauri
