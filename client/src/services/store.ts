@@ -42,7 +42,7 @@ export interface HistoryRecord {
   asrCorrectionId?: string | null
   asrCorrectionSubmittedAt?: number | null
   asrCorrectedText?: string | null
-  workMode?: 'server' | 'cloud_api' | 'local'
+  workMode?: 'server' | 'cloud_api' | 'local' | 'local_asr'
   asrProvider?: string
   aiProvider?: string
   aiModel?: string

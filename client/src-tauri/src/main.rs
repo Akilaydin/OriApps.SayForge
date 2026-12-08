@@ -495,6 +495,13 @@ fn main() {
             // Providers (cloud ASR)
             providers::ai_correction::cloud_polish,
             providers::registry::cloud_transcribe,
+            providers::local_asr::local_asr_preload,
+            providers::local_asr::local_asr_transcribe,
+            providers::local_models::local_model_catalog,
+            providers::local_models::local_model_download,
+            providers::local_models::local_model_download_progress,
+            providers::local_models::local_model_cancel_download,
+            providers::local_models::local_custom_model_size,
             providers::registry::test_asr_connection,
             providers::capabilities::asr_hotword_capability,
             providers::capabilities::asr_hotword_capability_matrix,
