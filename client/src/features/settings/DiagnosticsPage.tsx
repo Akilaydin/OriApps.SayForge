@@ -4,7 +4,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { Card, CardContent } from '@/components/ui/card'
 import { getSetting } from '@/services/store'
 import { getRuntimeEvents, type RuntimeEvent } from '@/services/debugLog'
-import { getWorkMode } from '@/services/transcription'
+import { getWorkMode, getProvider } from '@/services/transcription'
+import { loadLocalSelection, localModelLabel } from '@/services/transcription/localAsr'
 import { FolderOpen, RefreshCw, CheckCircle2, XCircle, MinusCircle, CircleSlash, Info, HelpCircle, ChevronDown } from 'lucide-react'
 import { Tooltip } from '@/components/ui/tooltip'
 import { asrCardIdOfLegacyProvider, findAsrProvider } from './asrProviderCatalog'
@@ -98,7 +99,7 @@ export default function DiagnosticsPage() {
       id: 'workMode',
       label: t('diagnostics.health.workMode'),
       status: 'ok',
-      detail: t('diagnostics.mode.cloud'),
+      detail: workMode === 'local_asr' ? t('mode.localAsr') : t('diagnostics.mode.cloud'),
     })
 
     if (workMode === 'cloud_api') {
@@ -133,6 +134,10 @@ export default function DiagnosticsPage() {
           }
         }
       }
+    } else {
+      const selection = await loadLocalSelection()
+      const ready = getProvider().isReady()
+      items.push({ id: 'asr', label: t('diagnostics.health.asr'), status: ready ? 'ok' : 'error', detail: localModelLabel(selection) + ' — ' + t(ready ? 'localAsr.ready' : 'localAsr.notReady') })
     }
 
     setHealth(items)

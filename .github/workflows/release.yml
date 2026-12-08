@@ -135,6 +135,9 @@ jobs:
           npm run i18n:check
           if ($LASTEXITCODE -ne 0) { throw 'English UI verification failed.' }
 
+      - name: Prepare pinned native ASR
+        if: steps.preflight.outputs.release_needed == 'true'
+        run: ./.github/scripts/prepare-native-asr.ps1
       - name: Rust tests
         if: steps.preflight.outputs.release_needed == 'true'
         working-directory: client/src-tauri

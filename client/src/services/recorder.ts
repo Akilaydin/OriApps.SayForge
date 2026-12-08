@@ -49,6 +49,10 @@ export async function refreshOverlaySettings() {
   await orchestrator.refreshOverlaySettings()
 }
 
+export function changeVoiceEngine(action: () => Promise<void>) {
+  return orchestrator.changeVoiceEngine(action)
+}
+
 export function reconnectProvider() {
   orchestrator.reconnectProvider()
 }

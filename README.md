@@ -15,12 +15,13 @@
 
 SayForge is an independently maintained Windows dictation application by **OriApps**.
 Record speech using a configurable hotkey, transcribe it with your
-own cloud API, optionally polish the text, and paste it into another application.
+own cloud API or a local model, optionally polish the text, and paste it into another application.
 
 ### Features
 
 - Global press-to-talk and hands-free shortcuts, with insertion into the active Windows app.
 - Searchable text history and TXT export, hotwords, local text replacements, one Transcription Prompt and optional AI correction with a separate prompt.
+- Offline dictation with transcribe.cpp v0.6.0: GigaAM-v4 RNN-T Q8_0 (recommended for Russian), Parakeet Ultra Q8_0, or a compatible custom GGUF.
 - OpenAI-compatible HTTP transcription and chat/audio endpoints with configurable URL, model and API key.
 - **Standard OpenAI input_audio** with **MP3** (64 kbps mono) or WAV, and
   an editable Transcription Prompt. Optional correction uses another OpenAI-compatible
@@ -49,13 +50,12 @@ unrecognized publisher. Updater signatures use a separate Tauri signing key.
 Windows autostart is off for new installs. Enable **Start with Windows** in Settings
 to launch in the tray. Updating preserves the existing Windows startup choice.
 
-1. Select a voice engine. For cloud dictation, choose **OpenAI-compatible service**,
+1. Select a voice engine. In **Voice Engine**, download and activate a local model, or use Cloud API. For cloud dictation, choose **OpenAI-compatible service**,
    provide your own endpoint, model and API key, and select the standard chat audio protocol.
 2. Configure the recording shortcut.
 3. Press the shortcut, speak, release, and verify that the transcript reaches your text field.
 
-SayForge uses Cloud API: direct calls to a user-configured OpenAI-compatible
-ASR endpoint. Retired local-mode settings migrate to Cloud API; downloaded models remain on disk.
+Local ASR runs on the CPU and keeps the selected model ready between dictations. Managed model files are verified using SHA-256 and kept in `%LOCALAPPDATA%\com.oriapps.sayforge\local-asr-models`, outside the installer. Custom GGUF files stay at their chosen location. Recognition is offline; optional AI correction still sends the transcript to its configured provider. Existing Cloud API settings are preserved. Retired local-mode settings migrate to Cloud API; downloaded models remain on disk.
 
 ### Application data and settings
 
@@ -82,12 +82,13 @@ backend is required.
 Requirements: Node.js 22.13+ (validated with 22.22), Rust toolchain and
 Visual Studio C++ Build Tools, including the Windows SDK. The retained LAME encoder
 compiles with the C/C++ toolchain; CMake and Vulkan SDK are not required.
-The release packages contain the app and bundled synthetic Cloud API test audio;
-no local ASR DLLs or model downloads are packaged. Tray WebView and overlay prewarm remain enabled.
+The release packages contain the app, bundled synthetic Cloud API test audio, and pinned native ASR binaries and licenses. No model weights are packaged. Tray WebView and overlay prewarm remain enabled.
 
 ```powershell
 git clone https://github.com/Akilaydin/OriApps.SayForge.git
-cd OriApps.SayForge/client
+cd OriApps.SayForge
+./.github/scripts/prepare-native-asr.ps1
+cd client
 npm ci
 npm run test -- --run
 npm run i18n:check

@@ -64,7 +64,7 @@ provider response bodies; there is no additional log interface.
 
 1. Select a microphone, speech engine and recording shortcut.
 2. Record speech; the overlay shows the current state.
-3. Stop recording. Speech is transcribed with the configured prompt. If enabled, a separate AI
+3. Stop recording. Speech is transcribed by the selected engine (the configured Transcription Prompt applies to cloud ASR). If enabled, a separate AI
    request corrects the transcript; otherwise the ASR text is used directly. Local text
    replacements and formatting are applied afterward.
 4. Insert the result into the captured editable target. If insertion fails or cannot be confirmed, show a copyable fallback card.
@@ -95,7 +95,9 @@ keeps the copyable fallback even if Windows accepted the input events.
 
 **Cloud API:** sends recorded audio directly to the configured provider. Only OpenAI-compatible HTTP endpoints are supported: multipart audio/transcriptions or chat audio. Protocol/model support determines hotwords. New profiles default to MP3 (64 kbps mono) for multipart and standard chat; existing and migrated profiles keep WAV or their selected format. Legacy chat always uses WAV. Endpoints rejecting MP3 require manually selecting WAV; there is no automatic codec retry. Users provide endpoint, model and optional API credentials and pay any provider charges directly. Existing OpenAI/Groq file profiles migrate to this interface; incompatible vendor/realtime profiles remain stored and require compatible endpoint setup.
 
-Legacy local-mode settings migrate to Cloud API. Downloaded model files and retired settings remain on disk.
+**Local ASR:** offline recognition using transcribe.cpp v0.6.0 on the CPU. Voice Engine lists GigaAM-v4 RNN-T Q8_0 (recommended for Russian), Parakeet Ultra Q8_0, and a compatible Custom GGUF. Managed weights are downloaded only on request, with progress, cancellation and SHA-256 verification; valid existing files are reused. The selected model is preloaded and reused between recordings. Custom files remain in place and have no publisher checksum in the catalog. Local models use their built-in recognition behavior rather than cloud Transcription Prompt or hotword hints; existing text transforms and optional AI correction remain available. No automatic cloud fallback or streaming.
+
+Cloud API remains the default. Retired local-mode settings migrate to Cloud API; older model files and settings remain on disk.
 
 ## Transcription prompts and personal data
 

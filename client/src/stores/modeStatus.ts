@@ -8,8 +8,11 @@ import {
   resolveAsrRuntimeProvider,
 } from '../features/settings/asrProviderCatalog'
 import { subscribeLocale, t } from '@/i18n'
+import { getWorkMode, getProvider, type WorkMode } from '@/services/transcription'
+import { LocalAPIProvider } from '@/services/transcription/LocalAPIProvider'
+import { loadLocalSelection, localModelLabel } from '@/services/transcription/localAsr'
 
-export type ModeStatusMode = 'cloud_api'
+export type ModeStatusMode = WorkMode
 
 export interface ModeStatus {
   mode: ModeStatusMode
@@ -44,13 +47,19 @@ function cloudProviderShort(provider: string): string {
 }
 
 export async function refreshModeStatus(): Promise<void> {
-  const mode: ModeStatusMode = 'cloud_api'
+  const mode = getWorkMode()
 
   let detail: string
   let ready: boolean
   let blockedReason: string
 
-  {
+  if (mode === 'local_asr') {
+    const selection = await loadLocalSelection()
+    detail = localModelLabel(selection)
+    const provider = getProvider()
+    ready = provider.isReady()
+    blockedReason = ready ? '' : (provider instanceof LocalAPIProvider && provider.loadError) || t('localAsr.notReady')
+  } else {
     const state = await loadAsrProfiles()
     const active = resolveActiveAsrProfile(state.profiles, state.activeId)
     if (!active) {
@@ -65,6 +74,7 @@ export async function refreshModeStatus(): Promise<void> {
     }
   }
 
+  if (getWorkMode() !== mode) return
   if (
     currentStatus.mode === mode
     && currentStatus.detail === detail

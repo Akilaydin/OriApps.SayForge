@@ -2,6 +2,7 @@
 import { getSetting, setSetting } from '../store'
 import { addRuntimeEvent } from '../debugLog'
 import { CloudAPIProvider } from './CloudAPIProvider'
+import { LocalAPIProvider } from './LocalAPIProvider'
 import type { TranscriptionProvider, WorkMode } from './types'
 
 export type {
@@ -19,12 +20,12 @@ let currentProvider: TranscriptionProvider | null = null
 let currentMode: WorkMode = 'cloud_api'
 
 /** Treat the removed local/server modes and unknown legacy values as Cloud API. */
-export function normalizeWorkMode(_stored: unknown): WorkMode {
-  return 'cloud_api'
+export function normalizeWorkMode(stored: unknown): WorkMode {
+  return stored === 'local_asr' ? 'local_asr' : 'cloud_api'
 }
 
-function createProvider(_mode: WorkMode): TranscriptionProvider {
-  return new CloudAPIProvider()
+function createProvider(mode: WorkMode): TranscriptionProvider {
+  return mode === 'local_asr' ? new LocalAPIProvider() : new CloudAPIProvider()
 }
 
 export function getProvider(): TranscriptionProvider {
@@ -38,8 +39,8 @@ export function getWorkMode(): WorkMode {
   return currentMode
 }
 
-export async function switchProvider(mode: WorkMode): Promise<TranscriptionProvider> {
-  if (mode === currentMode && currentProvider) {
+export async function switchProvider(mode: WorkMode, force = false): Promise<TranscriptionProvider> {
+  if (!force && mode === currentMode && currentProvider) {
     return currentProvider
   }
 
