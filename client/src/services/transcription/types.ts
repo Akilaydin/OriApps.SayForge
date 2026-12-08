@@ -2,7 +2,7 @@
 import type { ActiveAppContext } from '../../types/appContext'
 import type { ClientRuntimeInfo } from '../../types/appApi'
 
-export type WorkMode = 'cloud_api'
+export type WorkMode = 'cloud_api' | 'local_asr'
 
 export type ProviderState = 'disconnected' | 'connecting' | 'connected' | 'error'
 

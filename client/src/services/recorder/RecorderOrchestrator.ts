@@ -2,6 +2,7 @@ import * as bridge from '../bridge'
 import { startCapture, stopCapture } from '../audio'
 import { DEFAULT_MIC_GAIN_DB, DEFAULT_MIC_GAIN_ENABLED, normalizeMicGainDb } from '../micGain'
 import { getProvider, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
+import { refreshModeStatus } from '@/stores/modeStatus'
 import { resolveAsrDisplayModel } from '@/lib/asrModels'
 import {
   addHistory,
@@ -141,6 +142,7 @@ export class RecorderOrchestrator {
   /** Guard against re-entrant startRecording calls during async setup */
   private startRecordingLock = false
   private updaterInstalling = false
+  private changingProvider = false
   /** PTT up arrived while startRecording was still initializing — stop immediately after setup */
   private pendingStopWhileStarting = false
   private processingTimeoutId: ReturnType<typeof setTimeout> | null = null
@@ -217,11 +219,24 @@ export class RecorderOrchestrator {
 
   // Atomically reserve the idle recorder before Tauri starts an installer that exits the app.
   // This also protects late results and copyable fallback cards from being discarded.
+  private canReserveIdle(): boolean {
+    return !this.updaterInstalling && !this.changingProvider && this.state === 'idle' && !this.startRecordingLock
+      && this.activeRunId === 0 && !this.textInsertionInFlight && this.finalizingLateRunId === 0
+      && this.timedOutProcessingContext === null && this.lateResultRunId === 0
+      && this.activeFallbackToken === 0 && this.systemMutePending === 0
+  }
+
+  async changeVoiceEngine(action: () => Promise<void>): Promise<void> {
+    if (!this.canReserveIdle()) throw new Error(t('localAsr.engineBusy'))
+    this.changingProvider = true
+    try {
+      await action()
+      this.ensureConnection()
+    } finally { this.changingProvider = false }
+  }
+
   beginUpdateInstallation(): boolean {
-    if (this.updaterInstalling || this.state !== 'idle' || this.startRecordingLock
-      || this.activeRunId !== 0 || this.textInsertionInFlight || this.finalizingLateRunId !== 0
-      || this.timedOutProcessingContext !== null || this.lateResultRunId !== 0
-      || this.activeFallbackToken !== 0 || this.systemMutePending !== 0) return false
+    if (!this.canReserveIdle()) return false
     this.updaterInstalling = true
     return true
   }
@@ -1316,8 +1331,17 @@ export class RecorderOrchestrator {
   // ── Connection management ──
 
   private ensureConnection() {
-    if (this.provider.isReady()) return
-    this.provider.connect(this.buildProviderCallbacks()).catch((err) => {
+    const provider = this.provider
+    if (provider.isReady()) return
+    provider.connect(this.buildProviderCallbacks()).then(() => {
+      if (provider === this.provider && provider.mode === 'local_asr') void refreshModeStatus()
+    }).catch((err) => {
+      if (provider !== this.provider) return
+      if (provider.mode === 'local_asr') {
+        addRuntimeEvent('warn', 'transcription', 'Local model initialization failed', { error: String(err) })
+        void refreshModeStatus()
+        return
+      }
       addRuntimeEvent('warn', 'transcription', 'Provider initialization failed; retrying in 5s', { error: String(err) })
       setTimeout(() => this.ensureConnection(), 5000)
     })
@@ -1329,6 +1353,7 @@ export class RecorderOrchestrator {
     if (
       this.state !== 'idle'
       || this.updaterInstalling
+      || this.changingProvider
       || this.startRecordingLock
       || this.textInsertionInFlight
       || this.finalizingLateRunId !== 0

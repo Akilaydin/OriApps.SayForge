@@ -6,8 +6,8 @@ Technical reference for the current SayForge implementation. Product behavior be
 
 - One Windows desktop application: **Tauri 2 + Rust + React + TypeScript + Vite**.
 - React manages the UI, microphone capture, recording lifecycle and text processing.
-- Rust handles Win32 integration, persistence and cloud HTTP calls.
-- Speech mode: `cloud_api`. Retired `local`/server values normalize and persist as `cloud_api` at frontend startup.
+- Rust handles Win32 integration, persistence, offline recognition and cloud HTTP calls.
+- Speech modes: `cloud_api` and `local_asr`. Retired `local`/server values normalize and persist as `cloud_api` at frontend startup.
 - ASR produces the initial transcript; optional AI correction is a second, sequential OpenAI-compatible
   chat completion request. There is no context-aware writing stage or editor-text capture.
 - Diagnostics previews and ZIP exports still redact historical Rust and frontend AI-provider log entries. Active ASR diagnostics exclude private response bodies, endpoint/model details and prompt content.
@@ -32,6 +32,7 @@ Global hotkey / UI
     -> RecorderOrchestrator
     -> microphone capture (16 kHz mono PCM)
        -> CloudAPIProvider -> Rust ASR adapter -> configured API
+       OR LocalAPIProvider -> Rust native ASR adapter -> cached model/session
     -> optional AI correction (text-only chat/completions)
     -> local text transforms
     -> text history
@@ -97,7 +98,10 @@ Paths below are relative to `client/`.
   for forced termination or power-loss recovery.
 - `keyboard/`, `context/`, `commands/paste.rs` — global input hooks, foreground-target probing and Win32 insertion.
 - `inject/mod.rs` — known Qt/vendor process names remain an editability fallback only when the target's UIA control is not explicitly disabled, read-only or non-editable. Detection of 360/QQ/Baidu security processes is diagnostic only and never grants insertion permission.
-- `providers/` — OpenAI-compatible HTTP ASR, optional chat correction and capability reporting.
+- `providers/` — OpenAI-compatible HTTP ASR, offline ASR, optional chat correction and capability reporting.
+- `LocalAPIProvider` reuses the buffered provider contract and preloads the selected model before marking itself ready. Run IDs discard results after cancellation. Switching engines reserves the idle recorder, preserving insertion and fallback cards.
+- `local_asr.rs` loads the pinned transcribe.cpp 0.6.0 C ABI from bundled resources, validates the ABI, and serializes native operations on a blocking worker with one cached model/session. CPU is selected explicitly: Vulkan inference with this release terminated the process on the tested Radeon 780M. A cancelled dictation discards its result; the native operation may finish before the next queued operation.
+- `local_models.rs` provides the small pinned catalog and verifies managed files on download and initial load. Downloads stream into a temporary file with bounded reads, cancellation checks, SHA-256 and atomic replacement after verification. Custom GGUF files are user-selected, not catalog-verified.
 - ASR IPC uses provider, API key and protocol/model options; old vendor-specific app IDs, workspace credentials and catalog flags are not used.
 - Optional per-profile `reasoningEffort` is normalized into ASR `extra`, then emitted by the Rust chat adapter as top-level `reasoning_effort` only when nonblank. Both chat payload shapes and profile tests share this request builder; the multipart adapter ignores it.
 - `storage/` and `commands/storage.rs` — SQLite migrations, settings and history.
@@ -112,8 +116,9 @@ Paths below are relative to `client/`.
 - `%LOCALAPPDATA%\com.oriapps.sayforge\logs\sayforge.log` retains native and frontend
   diagnostics across restarts. Rotation keeps three 5 MiB backups; individual
   payloads are bounded to 8 KiB and flattened to one line. File failures are nonfatal.
+- Managed local model weights live under `%LOCALAPPDATA%\com.oriapps.sayforge\local-asr-models`, separate from installer resources.
 - `app_settings` holds JSON settings; `history_records` stores transcription records. Legacy prompt presets, app rules, corrections and feedback retain their existing tables for compatibility.
-- Recording PCM lives only in the cloud provider buffer; no second archive buffer or audio retention cleanup runs. Older audio files remain on disk. Log cleanup still follows its retention setting.
+- Recording PCM lives only in the selected provider buffer; no second archive buffer or audio retention cleanup runs. Older audio files remain on disk. Log cleanup still follows its retention setting.
 - Settings JSON export/import excludes history and audio. Legacy selected settings and full ZIP imports remain compatible; preview tokens protect settings import confirmation. Retired settings and SQLite columns/tables remain intact. History favorites and statistics have no active UI; recording no longer updates statistics.
 - Full JSON configuration imports validate unique prompt IDs; no locale-specific rewriting of legacy built-in prompts occurs. Generic full ZIP import and rollback continue to use the existing storage schema.
 - History search and count filter only ASR/AI text inside saved JSON records,

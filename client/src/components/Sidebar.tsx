@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { NavLink } from 'react-router-dom'
-import { Home, Clock, BookOpen, Settings, Info, Cloud, AudioLines } from 'lucide-react'
+import { Home, Clock, BookOpen, Settings, Info, Cloud, Cpu, AudioLines } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tooltip } from '@/components/ui/tooltip'
 import { getModeStatus, refreshModeStatus, subscribeModeStatus } from '@/stores/modeStatus'
@@ -95,15 +95,15 @@ function FooterIcons() {
   )
 }
 
-/** Cloud voice engine readiness, without server connection state. */
+/** Voice engine readiness, without server connection state. */
 function ModeIndicator() {
   const t = useT()
-  const { detail, ready, blockedReason } = useSyncExternalStore(subscribeModeStatus, getModeStatus)
+  const { mode, detail, ready, blockedReason } = useSyncExternalStore(subscribeModeStatus, getModeStatus)
 
   useEffect(() => { void refreshModeStatus() }, [])
 
-  const Icon = Cloud
-  const title = t('mode.cloudApi')
+  const Icon = mode === 'local_asr' ? Cpu : Cloud
+  const title = mode === 'local_asr' ? t('mode.localAsr') : t('mode.cloudApi')
   const notReady = ready === false
   const tip = notReady
     ? t('mode.tooltipNotReady', { mode: title, reason: blockedReason || t('mode.notReadyFallback') })

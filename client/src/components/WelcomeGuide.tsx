@@ -90,6 +90,7 @@ function KeyboardHint({ activeKeys, pressed }: { activeKeys: string[]; pressed?:
 
 const MODE_LABEL_KEYS: Record<string, TranslationKey> = {
   cloud_api: 'mode.cloudApi',
+  local_asr: 'mode.localAsr',
   local: 'mode.local',
 }
 
@@ -246,7 +247,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
     }
   }, [step])
 
-  const canTest = workMode === 'cloud_api'
+  const canTest = workMode === 'cloud_api' || workMode === 'local_asr'
   const totalSteps = 5
   const isLast = step === totalSteps - 1
 

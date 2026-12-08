@@ -22,13 +22,13 @@ Read the relevant documents and actual code before changing behavior. Report con
 ## Project constraints
 
 - The Windows app lives in `client/` and uses React/TypeScript with Tauri 2/Rust.
-- The transcription mode is `cloud_api`; retired local-mode settings migrate without deleting models.
-- React services own recording and transcription orchestration; Rust handles native Windows integration, storage and cloud provider calls.
+- Supported transcription modes are `cloud_api` and `local_asr`; retired `local`/server settings migrate to Cloud API without deleting models.
+- React services own recording and transcription orchestration; Rust handles native Windows integration, storage, native offline ASR and cloud provider calls.
 - Recording run IDs must isolate cancellations and late responses. Never insert text from a stale run.
 - Preserve focused-target probing and a copyable fallback when insertion fails or cannot be confirmed.
 - Preserve the identity `com.oriapps.sayforge`, database `sayforge.db` and existing user data.
 - The UI is English-only; speech recognition languages depend on the selected provider or model.
-- Transcription Prompt accompanies audio. Optional AI correction is a distinct, user-enabled text-only provider call after ASR; never read editor text or selections for it.
+- Transcription Prompt accompanies cloud ASR audio. Optional AI correction is a distinct, user-enabled text-only provider call after ASR; never read editor text or selections for it.
 - Protect audio, transcripts, editor text, API keys and backup credentials. Use synthetic test data; do not expose real content in logs or commits.
 - Configure WebView2 browser arguments globally for windows sharing one environment.
 - The new optional updater requires a signed published release channel; never download/install without user consent. Preserve existing NSIS installation modes and release signing-key secrecy.
@@ -52,6 +52,7 @@ before frontend tests and installer build.
 For Rust changes, from the repository root:
 
 ```powershell
+./.github/scripts/prepare-native-asr.ps1
 cargo test --manifest-path client/src-tauri/Cargo.toml
 ```
 
